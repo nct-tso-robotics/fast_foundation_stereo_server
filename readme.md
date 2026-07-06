@@ -1,3 +1,72 @@
+# Fast-FoundationStereo Depth Server
+
+This repository wraps [Fast-FoundationStereo](https://nvlabs.github.io/Fast-FoundationStereo/) with a socket-based depth server: the `tso_inference` package exposes the model over ZMQ using the [`tso-robotics-sockets`](https://pypi.org/project/tso-robotics-sockets/) protocol. Clients send `compute_stereo` requests with a compressed rectified stereo pair and flags selecting the outputs (`request_disparity`, `request_depth`, `request_point_cloud`); the server replies with the requested maps compressed in the same format.
+
+## Setup
+
+On top of the original requirements below:
+
+```bash
+pip install pyzmq
+pip install --no-deps tso-robotics-sockets  # --no-deps: avoids pulling opencv-python-headless over an existing opencv install
+```
+
+## Run the depth server
+
+From the repository root, with an OpenCV stereo calibration file (focal length, baseline, and principal point are read from the rectified projection matrices `P1`/`P2`):
+
+```bash
+python -m tso_inference.depth_server \
+    --model-path weights/23-36-37/model_best_bp2_serialize.pth \
+    --calibration-path /path/to/stereo_calibration.yml \
+    --port 5555
+```
+
+or with explicit camera parameters:
+
+```bash
+python -m tso_inference.depth_server \
+    --model-path weights/23-36-37/model_best_bp2_serialize.pth \
+    --focal-length-pixels 754.668 \
+    --baseline-meters 0.063 \
+    --principal-point-x 192.839 \
+    --principal-point-y 287.380
+```
+
+Both can be combined: explicit values override the corresponding field read from the calibration file (e.g. `--calibration-path ... --baseline-meters 0.063` keeps the file's focal length and principal point but replaces the baseline).
+
+### Calibration file format
+
+The calibration file is an OpenCV FileStorage yaml containing the rectified projection matrices `P1` (left camera) and `P2` (right camera) as `opencv-matrix` nodes:
+
+```yaml
+%YAML:1.0
+---
+P1: !!opencv-matrix
+   rows: 3
+   cols: 4
+   dt: d
+   data: [fx, 0.0, cx, 0.0,
+          0.0, fy, cy, 0.0,
+          0.0, 0.0, 1.0, 0.0]
+
+P2: !!opencv-matrix
+   rows: 3
+   cols: 4
+   dt: d
+   data: [fx, 0.0, cx, -fx*baseline,
+          0.0, fy, cy, 0.0,
+          0.0, 0.0, 1.0, 0.0]
+```
+
+This is the format produced by `cv2.stereoRectify`. The camera parameters are derived as `focal_length_pixels = P1[0,0]`, `principal_point = (P1[0,2], P1[1,2])`, and `baseline_meters = -P2[0,3] / P1[0,0]` — the translation in `P2` must be in meters for the returned depth to be metric. Other nodes in the file (`cam1`, `dis1`, `R1`, ...) are ignored.
+
+Input images must be rectified: disparity is converted to depth as `depth = focal_length * baseline / disparity`. The speed/accuracy trade-off is controlled by `--refinement-iterations` (default 8, lower is faster) and `--max-disparity` (default 192).
+
+---
+
+# Original README
+
 # Fast-FoundationStereo: Real-Time Zero-Shot Stereo Matching
 
 This is the official implementation of our paper accepted to CVPR 2026
